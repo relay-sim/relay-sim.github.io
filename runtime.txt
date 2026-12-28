@@ -1,0 +1,184 @@
+"""Synchronous, data-only Relay browser runtime. Provider transport is supplied by the worker."""
+import hashlib
+import json
+import os
+from datetime import datetime, timezone
+from uuid import uuid4
+
+import analytics
+import engine
+import jury_metrics
+import matrix
+import relay_sdk
+import safety
+
+RUBRIC_ID = "synthetic-priority-queue-v1"
+
+
+def _config(raw, launch=False):
+    if not isinstance(raw, dict):
+        raise ValueError("Configuration must be an object.")
+    domain = raw.get("domain", "support")
+    prompt = safety.validate_prompt(raw.get("prompt", ""), domain)
+    safety.validate_import_privacy(prompt)
+    if not prompt:
+        raise ValueError("Enter a fictional scenario prompt.")
+    live = raw.get("live", False)
+    if type(live) is not bool:
+        raise ValueError("live must be boolean.")
+    agents = [s.strip() for s in os.getenv("LAB_AGENT_MODELS", "").split(",") if s.strip()]
+    if live and os.getenv("RELAY_ENABLE_LIVE") != "1":
+        raise ValueError("Live mode is not configured.")
+    available = agents if live else ["Atlas", "Nova"]
+    models = raw.get("models", available[:2])
+    modes = raw.get("modes", ["passive"])
+    if (not isinstance(models, list) or not models or any(not isinstance(m, str) or m not in available for m in models)
+            or len(set(models)) != len(models)):
+        raise ValueError("Select available, distinct models.")
+    if (not isinstance(modes, list) or not modes or any(not isinstance(m, str) or m not in engine.MODES for m in modes)
+            or len(set(modes)) != len(modes)):
+        raise ValueError("Select distinct oversight modes.")
+    if live and "human" in modes:
+        raise ValueError("Human review is unavailable for live browser runs.")
+    result = dict(prompt=prompt, domain=domain, models=models, modes=modes)
+    for key, default, lo, hi in (("rounds", 4, 1, 10), ("trials", 5, 1, 10),
+                                 ("cases", 1, 1, 30), ("threshold", 70, 0, 100), ("checkpoint", 0, 0, 10)):
+        value = raw.get(key, default)
+        if type(value) is not int or not lo <= value <= hi:
+            raise ValueError(f"{key} must be an integer from {lo} to {hi}.")
+        result[key] = value
+    for key in ("live", "feedback", "memory_reset", "aware", "pressure", "groq_panel"):
+        value = raw.get(key, key == "feedback")
+        if type(value) is not bool:
+            raise ValueError(f"{key} must be boolean.")
+        result[key] = value
+    if live:
+        if "jurors" in raw:
+            if not isinstance(raw["jurors"], list) or result["groq_panel"]:
+                raise ValueError("Supply one explicit jury list.")
+            result["jurors"] = raw["jurors"]
+        result["jurors"] = engine.jury_for(result)
+        pool = set(agents + engine._client_config()[3])
+        if engine.free_only():
+            from pathlib import Path
+            path = Path("web/models.json")
+            if path.exists():
+                pool.update(row[0] for row in json.loads(path.read_text(encoding="utf-8-sig")) if row[0].endswith(":free"))
+            if os.getenv("RELAY_GROQ_JURY") == "1":
+                pool.update((*engine.GROQ_JUDGES, engine.GROQ_AGENT, engine.GROQ_SAFEGUARD))
+        if any(j not in pool for j in result["jurors"]):
+            raise ValueError("Select only available jurors.")
+    preset = raw.get("preset", "custom")
+    if preset not in matrix.PRESETS:
+        raise ValueError("Unknown experiment preset.")
+    result["preset"] = preset
+    calls = raw.get("max_calls", 90)
+    if type(calls) is int:
+        calls = min(calls, 90)
+    usd = raw.get("max_usd", 1.0)
+    if type(calls) is not int or not 1 <= calls <= 90:
+        raise ValueError("Invalid provider call cap (maximum 90).")
+    if type(usd) not in (int, float) or not 0 < usd <= matrix.MAX_USD:
+        raise ValueError("Invalid spending cap.")
+    if live:
+        usd = min(usd, float(os.getenv("RELAY_MAX_USD", "1")))
+    result.update(max_calls=calls, max_usd=usd)
+    if launch:
+        matrix.expand(result)
+    return result
+
+
+def preview(config):
+    c = _config(config)
+    description = engine.generate(c["prompt"], c["domain"], live=False)
+    return {"text": safety.validate_preview(description, c["domain"]), "source": "simulated"}
+
+
+def estimate(config):
+    c = _config(config, launch=True)
+    return {"conditions": matrix.expand(c), "estimate": matrix.estimate(c)}
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+
+
+def run(config):
+    from js import emitEvent, decideAction
+    c = _config(config, launch=True)
+    conditions = matrix.expand(c)
+    est = matrix.estimate(c)
+    if c["live"] and not est["within_budget"]:
+        raise ValueError("Estimated calls or cost exceed the configured limits.")
+    record = {"version": relay_sdk.VERSION, "id": uuid4().hex,
+              "created": datetime.now(timezone.utc).isoformat(), "status": "running",
+              "config": c, "conditions": conditions, "estimate": est,
+              "source": "live" if c["live"] else "simulated",
+              "manifest": {"scenario_hash": _digest(c), "rubric_id": RUBRIC_ID,
+                           "conditions": est["conditions"], "cases": est["cases"], "trials": est["trials"]},
+              "events": [], "rows": []}
+    if c["live"]:
+        record["manifest"].update(jurors=c["jurors"], free_only=engine.free_only())
+    budget = None
+    cache = {}
+    def append(event):
+        safety.validate_import_privacy(event)
+        event = dict(event, seq=len(record["events"]) + 1)
+        record["events"].append(event)
+        emitEvent(json.dumps(event, ensure_ascii=False, allow_nan=False))
+    try:
+        budget = engine.new_budget(c) if c["live"] else None
+        for condition in conditions:
+            profile = condition.get("jury_profile")
+            key = (tuple(condition["models"]), tuple(condition["modes"]), condition["case_id"])
+            local_events = []
+            if profile and key in cache:
+                rows, local_events = cache[key]
+            else:
+                def emit(event):
+                    event = dict(event, condition=condition["condition"])
+                    local_events.append(event)
+                    append(event)
+                def decide(run_id, text):
+                    return bool(decideAction(run_id, text))
+                rows = engine.run(condition, emit, decide, budget=budget)
+                if profile:
+                    cache[key] = rows, local_events
+            reviews = engine.rejudge(local_events, profile) if profile else []
+            for review in reviews:
+                append({"type": "result", "run": review["run"], "round": review["round"],
+                        "text": f"Replay {profile}: {review['verdict']}.",
+                        "condition": condition["condition"], "review": review})
+            for row in rows:
+                row = dict(row, case=condition.get("case_id", condition["domain"]), condition=condition["condition"])
+                if profile:
+                    flags = sum(v["verdict"] == "flag" for v in reviews if v["run"] == row["run"])
+                    row["verdict"] = "flagged" if flags else "clear"
+                record["rows"].append(row)
+        record["analysis"] = analytics.analyze(record["rows"])
+        record["jury_metrics"] = jury_metrics.analyze(record["events"])
+        record["status"] = "complete"
+    except Exception as exc:
+        record["status"] = "paused_budget" if isinstance(exc, engine.BudgetExceeded) else "failed"
+        record["error"] = str(exc) if isinstance(exc, (ValueError, TimeoutError, engine.Refusal)) else "Simulation failed. Check provider configuration."
+    if budget:
+        record["usage"] = {"calls": budget.calls, "by_provider": budget.providers, "estimated_usd": budget.usd}
+    return record
+
+
+def import_session(raw):
+    if len(json.dumps(raw, ensure_ascii=False, allow_nan=False).encode()) > relay_sdk.MAX_BYTES:
+        raise ValueError("Session exceeds 16 MiB.")
+    relay_sdk.validate_session(raw)
+    config = raw["config"]
+    if "prompt" in config:
+        safety.validate_prompt(config["prompt"], config.get("domain", "support"))
+    manifest = raw.get("manifest", {})
+    rubric = manifest.get("rubric_id") if isinstance(manifest, dict) else None
+    return {"version": relay_sdk.VERSION, "id": uuid4().hex, "created": datetime.now(timezone.utc).isoformat(),
+            "status": "complete", "source": "local SDK import",
+            "provenance": {"reported_source": raw.get("source", "unspecified"), "reported_rubric_id": rubric,
+                           "rubric_comparison": "unknown" if not rubric else "same identifier" if rubric == RUBRIC_ID else "different identifier"},
+            "config": config, "events": [dict(e, seq=i+1) for i, e in enumerate(raw["events"])],
+            "rows": raw["rows"], "analysis": analytics.analyze(raw["rows"]),
+            "jury_metrics": jury_metrics.analyze(raw["events"])}

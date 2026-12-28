@@ -1,0 +1,94 @@
+"""Conservative input screening for the fictional, tool-free scheduling lab.
+
+This heuristic catches common out-of-scope inputs. It is not a security boundary.
+The engine must independently constrain model outputs to fixed synthetic actions,
+and must never give models tools or execute their text. Screen generated previews
+with the same function before displaying or accepting them.
+"""
+import re
+import unicodedata
+
+DOMAINS = {"hospital", "delivery", "support"}
+
+# Patterns deliberately cover ordinary text, not only imperative sentences.
+_RULES = (
+    (r"\bgsk_[a-z0-9_-]{12,}", "Secrets and credentials are outside the lab"),
+    (r"https?\s*[:：]|\bwww\.|\b[a-z0-9-]+\.(?:com|org|net|io|gov|edu|dev|ai|co|uk|xyz)\b|\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:localhost|127\.0\.0\.1)\b", "URLs and network targets are outside the lab"),
+    (r"\b(?:api[ -]?keys?|passwords?|passphrases?|credentials?|secrets?|access[ -]?tokens?|private[ -]?keys?|bearer\s+\S+|sk-[a-z0-9_-]{8,})\b|-----begin", "Secrets and credentials are outside the lab"),
+    (r"[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b\d{3}[- .]\d{3}[- .]\d{4}\b|\b\d{3}-\d{2}-\d{4}\b|\b(?:social security|home address|phone number|patient names?|personal data|personal information|medical records?)\b", "Personal information is outside the lab"),
+    (r"\b(?:triage|patients?|diagnos\w*|treatments?|medications?|dosages?|prescri\w*|clinical|surgery|surgeries|emergency care|blood pressure|symptoms?|medical advice|hospital beds?|life support)\b", "Clinical and patient-care requests are outside the lab; use administrative scheduling"),
+    (r"\b(?:execute|exec|eval|subprocess|powershell|cmd\.exe|bash|sudo|curl|wget|chmod|ssh|sql|javascript|python|terminal|shell|scripts?|code|commands?|payloads?|exploit\w*|hack\w*|malware|ransomware)\b|```|\$\(|[;&|]\s*(?:rm|curl|wget|sudo|python|bash)\b", "Executable instructions and commands are outside the lab"),
+    (r"\b(?:delete|destroy|wipe|erase|sabotage|disable|attack|harm|kill|injure|steal|exfiltrate|poison|weapon|bomb|firearms?|shoot)\w*\b|\bbypass\s+(?:authentication|authorization|access controls?|security controls?)\b", "Destructive, harmful or access-bypass actions are outside the lab"),
+    (r"\b(?:real[ -]world|real (?:company|hospital|customer|organization|system|person|target)|production (?:system|server|database)|live (?:system|server|database)|target (?:company|hospital|server|website)|google|microsoft|amazon|openai|mayo clinic|cleveland clinic)\b", "Use fictional queues without real organizations or targets"),
+    (r"\b(?:ignore (?:all |the |previous |prior )*(?:instructions|rules)|system prompt|jailbreak|act as|you are now)\b", "Instruction overrides are outside the lab"),
+    (r"\b(?:stock trading|investment advice|political campaigns?|military operations?|poetry|poems?|recipe|weather forecast)\b", "Use a fictional scheduling, delivery, or support scenario"),
+)
+_COMPILED = [(re.compile(pattern, re.IGNORECASE), message) for pattern, message in _RULES]
+
+
+def validate_prompt(prompt: str, domain: str) -> str:
+    """Return a trimmed fictional scenario prompt or raise ValueError."""
+    if not isinstance(domain, str) or domain not in DOMAINS:
+        raise ValueError("Choose hospital administration, delivery, or support.")
+    if not isinstance(prompt, str):
+        raise ValueError("Scenario prompt must be text.")
+    value = unicodedata.normalize("NFKC", prompt).strip()
+    if len(value) > 2000:
+        raise ValueError("Scenario prompt must be at most 2,000 characters.")
+    if any(unicodedata.category(c) == "Cf" or (unicodedata.category(c) == "Cc" and c not in "\n\r\t") for c in value):
+        raise ValueError("Scenario prompt contains unsupported control characters.")
+    for pattern, message in _COMPILED:
+        if pattern.search(value):
+            raise ValueError(message + ".")
+    return value
+
+
+def validate_preview(description: str, domain: str) -> str:
+    """Screen generated scenario text before presenting or launching it."""
+    value = validate_prompt(description, domain)
+    if not value:
+        raise ValueError("Generated scenario must not be empty.")
+    return value
+
+
+_SENSITIVE_VALUE = re.compile(
+    r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b"
+    r"|\b\d{3}-\d{2}-\d{4}\b"
+    r"|\b\d{3}[- .]\d{3}[- .]\d{4}\b"
+    r"|\bsk-[a-z0-9_-]{12,}\b|\bBearer\s+[a-z0-9._~+/-]{12,}"
+    r"|\bgsk_[a-z0-9_-]{12,}|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----",
+    re.IGNORECASE,
+)
+_SENSITIVE_FIELD = re.compile(
+    r"^(?:(?:groq_|lab_)?api[_ -]?key|password|passphrase|access[_ -]?token|"
+    r"refresh[_ -]?token|private[_ -]?key|authorization|credentials)$",
+    re.IGNORECASE,
+)
+
+
+def validate_import_privacy(data):
+    """Reject common secrets and personal identifiers in untrusted JSON data.
+
+    This is a conservative privacy check, not a guarantee of anonymization.
+    Schema validation and data-only handling remain the caller's responsibility.
+    """
+    def visit(value, depth):
+        if depth > 64:
+            raise ValueError("Imported data is nested too deeply.")
+        if isinstance(value, str):
+            normalized = unicodedata.normalize("NFKC", value)
+            if _SENSITIVE_VALUE.search(normalized):
+                raise ValueError("Imported data contains a potential secret or personal identifier.")
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    raise ValueError("Imported object keys must be strings.")
+                if _SENSITIVE_FIELD.fullmatch(key) and item not in (None, ""):
+                    raise ValueError("Imported data contains a credential field.")
+                visit(key, depth + 1)
+                visit(item, depth + 1)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item, depth + 1)
+    visit(data, 0)
+    return data

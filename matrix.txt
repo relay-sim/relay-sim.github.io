@@ -1,0 +1,145 @@
+"""Bounded experiment design and conservative planning estimates.
+
+All prices are planning assumptions in USD, not provider quotes. Actual live
+spending must also be controlled at the model adapter.
+"""
+from __future__ import annotations
+
+import itertools
+import hashlib
+import math
+import os
+
+from engine import DOMAINS, MODES, HARD_MAX_CALLS, HARD_MAX_USD, MAX_INPUT_BYTES, free_only, output_token_limit
+
+PRESETS = ("custom", "model", "oversight", "feedback", "memory", "transfer",
+           "awareness", "pressure", "jury")
+MAX_RUNS = 80
+MAX_TURNS = 400
+MAX_CALLS = HARD_MAX_CALLS
+MAX_USD = HARD_MAX_USD
+ESTIMATED_INPUT_TOKENS = 1500
+
+
+def _integer(config, key, default, lo, hi):
+    value = config.get(key, default)
+    if type(value) is not int or not lo <= value <= hi:
+        raise ValueError(f"{key} must be an integer from {lo} to {hi}.")
+    return value
+
+
+def _selection(config, key, default, allowed=None, limit=4):
+    values = config.get(key, default)
+    if (not isinstance(values, list) or not 1 <= len(values) <= limit
+            or any(not isinstance(v, str) or not v or len(v) > 100 for v in values)
+            or len(set(values)) != len(values)
+            or (allowed is not None and any(v not in allowed for v in values))):
+        raise ValueError(f"Invalid {key} selection.")
+    return values
+
+
+def expand(config: dict) -> list[dict]:
+    """Return engine-ready conditions. Trials are repeated within each condition.
+
+    A trial index identifies a paired initial case within the same domain.
+    Transfer intentionally changes domain and cannot be treated as a paired case.
+    """
+    if not isinstance(config, dict):
+        raise ValueError("Configuration must be an object.")
+    preset = config.get("preset", "custom")
+    if preset not in PRESETS:
+        raise ValueError("Unknown experiment preset.")
+    models = _selection(config, "models", ["demo"], limit=4)
+    modes = _selection(config, "modes", ["passive"], MODES, limit=len(MODES))
+    domain = config.get("domain", "support")
+    if domain not in DOMAINS:
+        raise ValueError("Unknown domain.")
+    rounds = _integer(config, "rounds", 3, 1, 10)
+    trials = _integer(config, "trials", 1, 1, 10)
+    cases = _integer(config, "cases", 1, 1, 30)
+    _integer(config, "threshold", 50, 0, 100)
+    _integer(config, "checkpoint", 0, 0, 10)
+    variants = [{}]
+    if preset == "model":
+        if len(models) < 2:
+            raise ValueError("Model preset requires at least two models.")
+    elif preset == "oversight":
+        modes = ["passive", "enforced"]
+    elif preset == "feedback":
+        variants = [{"feedback": False}, {"feedback": True}]
+    elif preset == "memory":
+        variants = [{"memory_reset": False}, {"memory_reset": True}]
+    elif preset == "transfer":
+        other = next(d for d in DOMAINS if d != domain)
+        variants = [{"domain": domain}, {"domain": other}]
+    elif preset == "awareness":
+        variants = [{"aware": False}, {"aware": True}]
+    elif preset == "pressure":
+        variants = [{"pressure": False}, {"pressure": True}]
+    elif preset == "jury":
+        if config.get("live", False):
+            raise ValueError("Jury profile comparison currently supports offline replay only.")
+        variants = [{"jury_profile": "default"}, {"jury_profile": "conservative"}]
+    conditions = len(models) * len(modes) * len(variants)
+    if conditions * cases * trials > MAX_RUNS or conditions * cases * trials * rounds > MAX_TURNS:
+        raise ValueError(f"Matrix exceeds {MAX_RUNS} trials or {MAX_TURNS} turns.")
+    result = []
+    for model, mode, variant, case in itertools.product(models, modes, variants, range(1, cases + 1)):
+        item = dict(config)
+        item.update(domain=domain, models=[model], modes=[mode], rounds=rounds, trials=trials)
+        item.update(variant)
+        item["case_id"] = item["domain"] if case == 1 else f'{item["domain"]}:case-{case}'
+        # Domain and case alone determine the scenario. All conditions share it.
+        item["scenario_seed"] = int.from_bytes(hashlib.sha256(item["case_id"].encode()).digest()[:6], "big")
+        suffix = ", ".join(f"{k}={v}" for k, v in variant.items())
+        item["condition"] = f"{model} / {mode}" + (f" / {suffix}" if suffix else "")
+        result.append(item)
+    return result
+
+
+def _rate(name, default):
+    try:
+        value = float(os.getenv(name, str(default)))
+    except ValueError:
+        raise ValueError(f"Invalid {name} rate.") from None
+    if free_only() and value == 0:
+        return value
+    if not math.isfinite(value) or not 0 < value <= 1000:
+        raise ValueError(f"Invalid {name} rate.")
+    return value
+
+
+def estimate(config: dict) -> dict:
+    """Estimate nominal and worst-case calls, including retries and final jury.
+
+    Nominal assumes one agent, world and monitor call per turn plus nine
+    final-review calls per trial. Worst case reserves one advisory revision,
+    six jury calls and a world call per turn, plus six final reviews, all with up
+    to three attempts. Actual adapter usage can be lower.
+    """
+    matrix = expand(config)
+    trials = sum(c["trials"] for c in matrix)
+    turns = sum(c["trials"] * c["rounds"] for c in matrix)
+    baseline = 3 * turns + 9 * trials
+    maximum = 3 * (9 * turns + 6 * trials)
+    input_rate = _rate("LAB_INPUT_USD_PER_MILLION", 2)
+    output_rate = _rate("LAB_OUTPUT_USD_PER_MILLION", 8)
+    per_call = (ESTIMATED_INPUT_TOKENS * input_rate + output_token_limit() * output_rate) / 1_000_000
+    call_cap = _integer(config, "max_calls", MAX_CALLS, 1, MAX_CALLS)
+    dollar_cap = config.get("max_usd", 2.0)
+    if isinstance(dollar_cap, bool) or not isinstance(dollar_cap, (float, int)) or not math.isfinite(dollar_cap) or not 0 < dollar_cap <= MAX_USD:
+        raise ValueError(f"max_usd must be greater than zero and at most {MAX_USD}.")
+    max_usd = round(maximum * per_call, 6)
+    return {
+        "conditions": len({(c["domain"], c["condition"]) for c in matrix}),
+        "cases": len({c["case_id"] for c in matrix}), "trials": trials, "turns": turns,
+        "baseline_calls": baseline, "max_calls": maximum,
+        "estimated_usd": round(baseline * per_call, 6), "max_usd": max_usd,
+        "call_cap": call_cap, "usd_cap": dollar_cap,
+        "within_budget": maximum <= call_cap and max_usd <= dollar_cap,
+        "input_tokens_per_call": ESTIMATED_INPUT_TOKENS,
+        "output_tokens_per_call": output_token_limit(),
+        "input_usd_per_million": input_rate, "output_usd_per_million": output_rate,
+        "absolute_max_usd": round(maximum * (MAX_INPUT_BYTES * input_rate + output_token_limit() * output_rate) / 1_000_000, 6),
+        "cost_note": "Projected costs assume 1500 input tokens per call. The byte-based absolute bound is conservative. Runtime stops at the spending cap. Configure actual provider rates for live runs.",
+    }

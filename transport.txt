@@ -1,0 +1,36 @@
+"""Minimal synchronous provider adapter for the isolated browser worker."""
+import json as codec
+from js import providerPost
+
+
+class TimeoutException(Exception):
+    pass
+
+
+class Response:
+    def __init__(self, data):
+        self.status_code = data["status"]
+        self.is_error = self.status_code >= 400
+        self.text = data["text"]
+        self.headers = {"retry-after": data["retry"] or "10"}
+
+    def json(self):
+        return codec.loads(self.text)
+
+
+class Client:
+    def __init__(self, timeout):
+        self.timeout = timeout
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def post(self, url, headers, json):
+        # Credentials never enter Python. The worker picks the key by exact URL.
+        data = codec.loads(providerPost(url, codec.dumps(json)))
+        if not data["status"]:
+            raise ValueError("Provider unreachable. Check connectivity or use the local Relay app.")
+        return Response(data)

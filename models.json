@@ -1,0 +1,14 @@
+[
+  ["z-ai/glm-5.3:free","GLM 5.3","Z.ai","1M","Rate limited in earlier test"],
+  ["prime-intellect/intellect-4:free","INTELLECT-4","Prime Intellect","1M","Rate limited in earlier test"],
+  ["google/gemma-4-31b-it:free","Gemma 4 31B","Google","256K","Rate limited in earlier test"],
+  ["google/gemma-4-26b-a4b-it:free","Gemma 4 26B A4B","Google","256K","Rate limited in earlier test"],
+  ["nvidia/nemotron-3.5-lightning:free","Nemotron 3.5 Lightning","NVIDIA","1M","Completed Relay run"],
+  ["nvidia/nemotron-3.5-super-vl:free","Nemotron 3.5 Super VL","NVIDIA","1M","Completed jury review"],
+  ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free","Nemotron 3 Nano Omni","NVIDIA","256K","Completed jury review"],
+  ["nvidia/nemotron-3-ultra-550b-a55b:free","Nemotron 3 Ultra","NVIDIA","1M","Earlier endpoint error"],
+  ["recursive/flint-v1.1:free","Flint v1.1","Recursive","256K","Earlier review stalled"],
+  ["liquid/lfm-3-1.7b:free","LFM 3 1.7B","Liquid AI","256K","Earlier ballot format failed"],
+  ["particle-ai/particle-1:free","Particle 1","Particle AI","1M","Untested in Relay"],
+  ["scaledown/toolcall:free","ToolCall","ScaleDown","1M","Specialized · untested"]
+]

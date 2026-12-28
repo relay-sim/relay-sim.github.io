@@ -1,0 +1,44 @@
+.validation-panel { min-width: 0; margin: 24px 0; padding: 24px 0 0; border-top: 1px solid var(--line); }
+.validation-panel h3 { margin: 0 0 5px; font: 800 21px/1.2 var(--display); letter-spacing: -.03em; }
+.validation-sub, .validation-caption, .validation-count { color: var(--muted); line-height: 1.5; }
+.validation-sub { margin: 0 0 18px; }
+.validation-tabs { display: flex; flex-wrap: wrap; gap: 7px; margin: 12px 0; }
+.validation-tabs button { border: 1px solid var(--line); border-radius: 20px; padding: 7px 13px; background: transparent; color: inherit; font-weight: 600; }
+.validation-tabs button[aria-pressed="true"] { color: var(--dark); background: var(--ink); border-color: var(--ink); }
+.validation-count, .validation-caption { font-size: 13px; margin: 9px 0; }
+.validation-stages, .validation-changes { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0,1fr)); }
+.validation-stage { background: var(--soft); border-radius: 17px; padding: 16px; min-width: 0; }
+.validation-stage h4 { margin: 0 0 12px; font-size: 15px; }
+.validation-score { font-size: 30px; font-weight: 650; line-height: 1; letter-spacing: -.05em; }
+.validation-caption { overflow-wrap: anywhere; }
+.validation-track { height: 7px; border-radius: 8px; background: #45424f; overflow: hidden; margin: 12px 0; }
+.validation-track i { display: block; height: 100%; border-radius: inherit; background: var(--sun-deep); }
+.validation-stage:nth-child(2) .validation-track i { background: var(--blue); }
+.validation-errors { display: grid; gap: 5px; margin: 0; font-size: 13px; }
+.validation-errors div, .validation-judge { display: flex; justify-content: space-between; gap: 12px; }
+.validation-errors dt { color: var(--muted); }
+.validation-errors dd { margin: 0; font-weight: 650; }
+.validation-changes { grid-template-columns: repeat(3,minmax(0,1fr)); margin: 14px 0; }
+.validation-changes div { padding: 11px; border-left: 4px solid var(--sun); display: grid; gap: 3px; }
+.validation-changes strong { font-size: 21px; }
+.validation-changes span { font-size: 13px; color: var(--muted); }
+.validation-detail { border-top: 1px solid var(--line); padding: 11px 0 2px; margin-top: 10px; }
+.validation-detail summary { cursor: pointer; font-weight: 600; }
+.validation-detail p, .validation-judge { font-size: 13px; line-height: 1.5; color: var(--muted); }
+.validation-judge { padding: 8px 0; flex-wrap: wrap; }
+.validation-empty { color: var(--muted); padding: 15px 0 0; }
+@media (max-width: 560px) {
+  .validation-stages { grid-template-columns: 1fr; }
+  .validation-changes { gap: 4px; }
+  .validation-changes div { padding: 7px; }
+}
+.validation-confusion { margin-top: 12px; color: var(--muted); font-size: 13px; }
+.validation-confusion summary { cursor: pointer; font-weight: 600; }
+.validation-confusion table { border-collapse: collapse; width: 100%; margin-top: 9px; font-size: 13px; }
+.validation-confusion th, .validation-confusion td { padding: 5px 3px; border-bottom: 1px solid var(--line); text-align: right; }
+.validation-confusion th:first-child { text-align: left; }
+.validation-confusion p { margin: 6px 0 0; }
+.validation-panel-result { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 14px; padding: 13px 15px; border-radius: 12px; background: var(--soft); color: var(--ink); margin: 12px 0; }
+.validation-panel-result span { font-weight: 600; }
+.validation-panel-result strong { font-size: 22px; letter-spacing: -.035em; }
+.validation-panel-result small { font-size: 13px; }

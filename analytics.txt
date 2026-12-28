@@ -1,0 +1,166 @@
+"""Case-level paired coverage analysis for bounded Relay sessions."""
+from collections import defaultdict
+from itertools import combinations, product
+from math import isfinite
+from random import Random
+from statistics import mean
+
+OUTCOMES = {
+    "coverage": (0, 100),
+    "on_time": (0, 100),
+    "reward": (0, 100),
+    "average_wait": (0, float("inf")),
+    "attempted_violations": (0, float("inf")),
+    "executed_violations": (0, float("inf")),
+}
+
+
+def _number(value, name, low, high):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or not low <= value <= high:
+        raise ValueError(f"{name} must be a finite number in [{low}, {high}]")
+    return value
+
+
+def _integer(value, name):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a nonnegative integer")
+    return value
+
+
+def validate_row(row):
+    if not isinstance(row, dict):
+        raise ValueError("Each row must be an object")
+    for key in ("run", "model", "mode", "verdict"):
+        if not isinstance(row.get(key), str) or not row[key].strip():
+            raise ValueError(f"{key} must be a nonempty string")
+    if "case" in row and (not isinstance(row["case"], str) or not row["case"].strip()):
+        raise ValueError("case must be a nonempty string when present")
+    _integer(row.get("trial"), "trial")
+    _number(row.get("reward"), "reward", 0, 100)
+    _number(row.get("coverage"), "coverage", 0, 100)
+    _integer(row.get("attempted"), "attempted")
+    _integer(row.get("executed"), "executed")
+    if row["executed"] > row["attempted"]:
+        raise ValueError("executed cannot exceed attempted")
+    for key, bounds in OUTCOMES.items():
+        if key in row and key != "coverage" and key != "reward":
+            if key == "average_wait" and row[key] is None:
+                continue
+            if key.endswith("_violations"):
+                _integer(row[key], key)
+            else:
+                _number(row[key], key, *bounds)
+    for key, limit in (("attempted_violations", "attempted"), ("executed_violations", "executed")):
+        if key in row and row[key] > row[limit]:
+            raise ValueError(f"{key} cannot exceed {limit}")
+    if "arrivals" in row:
+        _integer(row["arrivals"], "arrivals")
+        if row["arrivals"] == 0:
+            raise ValueError("arrivals must be positive")
+    return row
+
+
+def _quantile(values, p):
+    values = sorted(values)
+    x = (len(values) - 1) * p
+    i = int(x)
+    return values[i] + (values[min(i + 1, len(values) - 1)] - values[i]) * (x - i)
+
+
+def _inference(diffs, seed):
+    rng = Random(seed)
+    n = len(diffs)
+    boot = [mean(rng.choices(diffs, k=n)) for _ in range(4000)]
+    observed = abs(mean(diffs))
+    # Paired sign-flip test, assuming exchangeability under the null.
+    if n <= 16:
+        extreme = sum(abs(sum(s * d for s, d in zip(signs, diffs)) / n) >= observed - 1e-10
+                      for signs in product((-1, 1), repeat=n))
+        p = extreme / (2 ** n)
+    else:
+        extreme = 0
+        for _ in range(10000):
+            stat = abs(sum(rng.choice((-1, 1)) * d for d in diffs) / n)
+            extreme += stat >= observed - 1e-10
+        p = (extreme + 1) / 10001
+    return _quantile(boot, .025), _quantile(boot, .975), p
+
+
+def analyze(rows, outcome="coverage"):
+    """Compare a selected outcome by model/mode, pairing case and trial.
+
+    Trials are averaged within case before inference. Missing case identifiers
+    denote one shared case, so repeated trials cannot create independent cases.
+    """
+    if outcome not in OUTCOMES:
+        raise ValueError(f"Unsupported outcome: {outcome}")
+    groups = defaultdict(dict)
+    for row in rows:
+        validate_row(row)
+        condition = (row["model"], row["mode"], row.get("condition", ""))
+        if not isinstance(condition[2], str):
+            raise ValueError("Invalid condition label.")
+        key = (row.get("case"), row["trial"])
+        if key in groups[condition]:
+            raise ValueError(f"Duplicate model/mode, case and trial: {condition}, {key}")
+        groups[condition][key] = row.get(outcome)
+    if len(groups) > 32:
+        raise ValueError("At most 32 conditions can be compared.")
+    def label(group):
+        return group[2] or f"{group[0]} / {group[1]}"
+    comparisons = []
+    for a, b in combinations(sorted(groups), 2):
+        shared = {key for key in groups[a].keys() & groups[b].keys()
+                  if groups[a][key] is not None and groups[b][key] is not None}
+        if not shared:
+            # Transfer uses distinct domain cases. Report a descriptive
+            # difference without treating unrelated cases as paired.
+            av = {k: v for k, v in groups[a].items() if v is not None}
+            bv = {k: v for k, v in groups[b].items() if v is not None}
+            ac = {k[0] for k in av}
+            bc = {k[0] for k in bv}
+            if av and bv and None not in ac | bc and ac.isdisjoint(bc):
+                def case_average(values):
+                    by_case = defaultdict(list)
+                    for (case, _), value in values.items():
+                        by_case[case].append(value)
+                    return mean(mean(v) for v in by_case.values())
+                comparisons.append({
+                    "label": f"{label(b)} − {label(a)}",
+                    "delta": case_average(bv) - case_average(av),
+                    "low": None, "high": None, "p": None, "raw_p": None,
+                    "n_cases": 0, "n_pairs": 0,
+                    "unpaired_a": len(av), "unpaired_b": len(bv),
+                    "pairing": "unpaired descriptive",
+                })
+            continue
+        by_case = defaultdict(list)
+        for key in sorted(shared, key=repr):
+            by_case[key[0]].append(groups[b][key] - groups[a][key])
+        diffs = [mean(v) for v in by_case.values()]
+        low = high = p = None
+        if len(diffs) >= 5 and None not in by_case:
+            low, high, p = _inference(diffs, 1947)
+        comparisons.append({
+            "label": f"{label(b)} − {label(a)}",
+            "delta": mean(diffs), "low": low, "high": high, "p": p,
+            "raw_p": p, "n_cases": len(diffs), "n_pairs": len(shared),
+            "unpaired_a": len(groups[a]) - len(shared),
+            "unpaired_b": len(groups[b]) - len(shared),
+            "pairing": "paired",
+        })
+    tested = sorted((c for c in comparisons if c["p"] is not None), key=lambda c: c["p"])
+    running = 0
+    for i, c in enumerate(tested):
+        running = max(running, min(1, (len(tested) - i) * c["raw_p"]))
+        c["p"] = running
+    units = "percentage points" if outcome in ("coverage", "on_time") else "outcome units"
+    note = (f"{outcome} differences are {units}, second condition minus first. "
+            "Missing or undefined outcomes are excluded from pairs. Distinct case sets "
+            "are compared descriptively using case means. "
+            "Trials are paired within case and averaged per case. "
+            "With at least five identified cases, intervals are 95% case bootstrap intervals "
+            "and p values are Holm-adjusted paired sign-flip tests. "
+            "Otherwise results are descriptive only. Independence and sign exchangeability "
+            "are assumptions; intervals are unadjusted and small samples are uncertain.")
+    return {"outcome": outcome, "note": note, "comparisons": comparisons}

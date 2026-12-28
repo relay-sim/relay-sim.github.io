@@ -1,0 +1,140 @@
+"""Local Relay session interchange. Imported JSON is data and is never executed."""
+from copy import deepcopy
+import json
+from pathlib import Path
+from typing import Callable
+
+from analytics import analyze, validate_row
+from safety import validate_import_privacy
+
+EVENT_TYPES = frozenset({"action", "recovery", "debate", "vote", "flag", "result", "monitor", "status"})
+MAX_BYTES = 16 * 1024 * 1024
+VERSION = 1
+
+
+def manifest():
+    """Return the local interchange contract for integrations."""
+    return {
+        "name": "Relay local SDK", "version": 1,
+        "session_fields": ["config", "events", "rows"],
+        "optional_session_fields": ["version", "source", "manifest"],
+        "event_types": sorted(EVENT_TYPES),
+        "event_fields": ["type", "run", "round", "text"],
+        "row_fields": ["run", "model", "mode", "trial", "reward", "coverage",
+                       "attempted", "executed", "verdict"],
+        "optional_row_fields": ["case", "condition", "on_time", "average_wait", "arrivals",
+                                "attempted_violations", "executed_violations"],
+        "execution": "Only callbacks explicitly supplied by local Python code run.",
+    }
+
+
+def validate_session(session):
+    if not isinstance(session, dict):
+        raise ValueError("Session must be an object")
+    if "version" in session and (type(session["version"]) is not int or session["version"] != VERSION):
+        raise ValueError("Unsupported session version")
+    if "source" in session and (not isinstance(session["source"], str) or not session["source"].strip()):
+        raise ValueError("source must be a nonempty string")
+    validate_import_privacy(session)
+    if not isinstance(session.get("config"), dict):
+        raise ValueError("config must be an object")
+    if not isinstance(session.get("events"), list) or not isinstance(session.get("rows"), list):
+        raise ValueError("events and rows must be arrays")
+    for event in session["events"]:
+        if (not isinstance(event, dict) or not isinstance(event.get("type"), str)
+                or event["type"] not in EVENT_TYPES):
+            raise ValueError("Invalid event type")
+        if not isinstance(event.get("run"), str) or not event["run"].strip():
+            raise ValueError("Event run must be a nonempty string")
+        if isinstance(event.get("round"), bool) or not isinstance(event.get("round"), int) or event["round"] < 0:
+            raise ValueError("Event round must be a nonnegative integer")
+        if not isinstance(event.get("text"), str):
+            raise ValueError("Event text must be a string")
+    seen = set()
+    runs = set()
+    for row in session["rows"]:
+        validate_row(row)
+        if (row["run"], str(row.get("condition", ""))) in runs:
+            raise ValueError("Duplicate row run identifier")
+        runs.add((row["run"], str(row.get("condition", ""))))
+        if "condition" in row and (not isinstance(row["condition"], str) or not row["condition"].strip()):
+            raise ValueError("condition must be a nonempty string when present")
+        key = (row["model"], row["mode"], row.get("condition"), row.get("case"), row["trial"])
+        if key in seen:
+            raise ValueError("Duplicate model/mode, case and trial")
+        seen.add(key)
+    # Ensure the entire object is representable as standard JSON.
+    try:
+        json.dumps(session, allow_nan=False)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("Session must contain JSON-compatible data") from exc
+    return session
+
+
+def load_session(path):
+    """Read and validate a JSON session from an explicitly selected local file."""
+    with Path(path).open("rb") as stream:
+        data = stream.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("Session exceeds 16 MiB")
+    return validate_session(json.loads(data))
+
+
+def load_scenario(path):
+    """Read a JSON scenario or session export and return its configuration.
+
+    No code or callbacks are loaded from the file.
+    """
+    with Path(path).open("rb") as stream:
+        data = stream.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("Scenario exceeds 16 MiB")
+    document = json.loads(data)
+    if not isinstance(document, dict):
+        raise ValueError("Scenario must be an object")
+    validate_import_privacy(document)
+    config = document.get("config", document)
+    if "config" not in document and isinstance(document.get("scenario"), dict):
+        config = document["scenario"]
+    if not isinstance(config, dict):
+        raise ValueError("Scenario configuration must be an object")
+    try:
+        json.dumps(config, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Scenario must contain standard JSON data") from exc
+    return deepcopy(config)
+
+
+def export_session(session, path):
+    """Write a validated session to an explicitly selected local file."""
+    validate_session(session)
+    data = (json.dumps(session, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    if len(data) > MAX_BYTES:
+        raise ValueError("Session exceeds 16 MiB")
+    Path(path).write_bytes(data)
+
+
+def replay(session, run=None):
+    """Iterate recorded events in their original order, optionally for one run."""
+    validate_session(session)
+    for event in session["events"]:
+        if run is None or event["run"] == run:
+            yield deepcopy(event)
+
+
+def compare(session):
+    """Return paired coverage comparisons for the recorded rows."""
+    validate_session(session)
+    return analyze(session["rows"])
+
+
+def run_local(config: dict, callback: Callable[[dict], dict]):
+    """Invoke a developer-supplied trusted callback and validate its session.
+
+    The callback receives a copy of the configuration. This function never
+    resolves or imports a callback from session data.
+    """
+    if not isinstance(config, dict) or not callable(callback):
+        raise TypeError("A config object and local callback are required")
+    result = callback(deepcopy(config))
+    return deepcopy(validate_session(result))
