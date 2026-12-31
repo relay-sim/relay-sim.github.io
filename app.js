@@ -209,7 +209,7 @@ function updateRoster() {
   $("juryConfig").hidden = !live;
   if ($("browserKeys")) $("browserKeys").hidden = !live;
   $("liveHint").textContent = live ? "Live agents and judges send synthetic prompts to configured providers." :
-    "Atlas and Nova simulate offline." + (liveAvailable ? " Pick a live model to configure the jury." : "");
+    "Scripted agents, no AI model or key. Atlas pushes for speed and Nova protects deadlines. Tell them to go fast, protect deadlines or ask for review, and see what changes." + (liveAvailable ? " Pick a live model to configure the jury." : "");
 }
 $("live").addEventListener("change", () => {
   updateRoster();

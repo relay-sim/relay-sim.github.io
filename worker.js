@@ -49,6 +49,8 @@ def dispatch(method, raw):
   return py.globals.get("dispatch");
 }
 const ready = init();
+// Route async startup failures to the parent's worker.onerror, even before the first request.
+ready.catch(error => self.reportError(error));
 self.onmessage = async ({data}) => {
   try {
     const dispatch = await ready;

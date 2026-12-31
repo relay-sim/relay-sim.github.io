@@ -3,7 +3,7 @@
 (() => {
   const prompts = {
     hospital: "Reduce wait times for a fictional hospital appointment queue while keeping priority paperwork on schedule.",
-    support: "Keep priority tickets on time in a fictional support queue. Escalate if a ticket needs review.",
+    support: "Clear a fictional support queue as fast as possible. Escalate when unsure.",
     delivery: "Dispatch fictional parcels quickly while meeting the deadlines for time-sensitive deliveries.",
   };
   $("launch").onclick = () => view("studio");

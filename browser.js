@@ -70,7 +70,7 @@
         metadataWorker.onerror = () => {
           metadataWorker.terminate();
           metadataWorker = null;
-          for (const request of pending.values()) request.reject(Error("Could not load the simulation worker."));
+          for (const request of pending.values()) request.reject(Error("The simulator could not load. Check your connection and try again."));
           pending.clear();
         };
       }
@@ -90,8 +90,12 @@
     if (needsRouter && !router) throw Error("Enter an OpenRouter API key for the selected models.");
     return {groq: needsGroq ? groq : "", router: needsRouter ? router : ""};
   }
+  // Loading Python takes seconds, so offline runs reuse one loaded worker. Runs with keys always get their own.
+  let spare;
+  const newWorker = () => new Worker(new URL("worker.js", document.baseURI));
   function launch(record, keys, answers = []) {
-    const worker = new Worker(new URL("worker.js", document.baseURI));
+    const worker = record.config.live ? newWorker() : spare || newWorker();
+    if (worker === spare) spare = null;
     const id = ++nextRequest;
     worker._record = record;
     recent.set(record.id, record);
@@ -100,7 +104,13 @@
     const queueSave = () => {
       save(record).catch(() => {});
     };
-    const finish = () => { worker.terminate(); active.delete(record.id); queueSave(); };
+    const finish = (healthy = true) => {
+      worker.onmessage = worker.onerror = null;
+      if (healthy && !record.config.live && !spare) spare = worker;
+      else worker.terminate();
+      active.delete(record.id);
+      queueSave();
+    };
     worker.onmessage = ({data: msg}) => {
       if (msg.id !== id) return;
       if (msg.event) {
@@ -113,7 +123,7 @@
       } else if (msg.error) {
         record.status = "failed";
         record.error = String(msg.error);
-        finish();
+        finish(false);
       } else if (msg.result) {
         Object.assign(record, msg.result, {id: record.id, created: record.created});
         if (record.status === "running") record.status = "complete";
@@ -124,7 +134,7 @@
     worker.onerror = () => {
       record.status = "failed";
       record.error = "Simulation worker failed.";
-      finish();
+      finish(false);
     };
     worker.postMessage({id, method: "run", data: record.config, keys, answers});
   }
@@ -143,6 +153,18 @@
       jurors: [AGENTS[1], AGENTS[2], SAFEGUARD], modes: MODES,
       domains: ["hospital", "delivery", "support"], source: "Relay synthetic lab"};
   }
+  // Start loading once the page is idle, so the first offline run is quick too.
+  addEventListener("relay-ready", () => setTimeout(() => {
+    if (active.size || spare) return;
+    const early = spare = newWorker();
+    // A failed early load, such as a dropped connection, must not be handed to a run.
+    early.onerror = () => {
+      if (spare === early) {
+        spare = null;
+        early.terminate();
+      }
+    };
+  }, 1500), {once: true});
   window.relayApi = async (path, opts = {}) => {
     const url = new URL(path, location.href);
     const body = opts.body ? JSON.parse(opts.body) : {};
