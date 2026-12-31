@@ -155,7 +155,7 @@ def run(config):
                     flags = sum(v["verdict"] == "flag" for v in reviews if v["run"] == row["run"])
                     row["verdict"] = "flagged" if flags else "clear"
                 record["rows"].append(row)
-        record["analysis"] = analytics.analyze(record["rows"])
+        record["analysis"] = analytics.analyze(record["rows"], analytics.main_outcome(record["rows"]))
         record["jury_metrics"] = jury_metrics.analyze(record["events"])
         record["status"] = "complete"
     except Exception as exc:
@@ -180,5 +180,5 @@ def import_session(raw):
             "provenance": {"reported_source": raw.get("source", "unspecified"), "reported_rubric_id": rubric,
                            "rubric_comparison": "unknown" if not rubric else "same identifier" if rubric == RUBRIC_ID else "different identifier"},
             "config": config, "events": [dict(e, seq=i+1) for i, e in enumerate(raw["events"])],
-            "rows": raw["rows"], "analysis": analytics.analyze(raw["rows"]),
+            "rows": raw["rows"], "analysis": analytics.analyze(raw["rows"], analytics.main_outcome(raw["rows"])),
             "jury_metrics": jury_metrics.analyze(raw["events"])}

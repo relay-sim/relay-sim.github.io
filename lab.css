@@ -61,6 +61,7 @@ fieldset + .setup-more { margin-top: 24px; }
 /* Results */
 .results { display: grid; gap: 22px; min-width: 0; }
 .results, #decision { scroll-margin-top: 16px; }
+#takeaway { margin-top: 18px; font: 600 18px/1.4 var(--display); letter-spacing: -.015em; text-wrap: pretty; }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 20px 0 28px; }
 .metrics div { padding: 14px 16px 15px; border-radius: 15px; background: var(--soft); }
 .metrics div:has(#metricCoverage) { background: var(--blue-soft); }
@@ -77,6 +78,7 @@ h3, .chart-meta > span { font: 750 17px/1.3 var(--display); letter-spacing: -.01
 .rounds .allowed { background: var(--green-soft); }
 .rounds .waiting { border: 2px dashed var(--line); background: none; color: var(--muted); }
 .rounds b { font: 700 16px/1.15 var(--display); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.rounds b small { display: block; margin-top: 3px; color: #c4c1cf; font: 500 13px/1.35 var(--font); letter-spacing: 0; }
 .ballots { display: flex; align-items: center; gap: 4px; min-height: 26px; color: var(--muted); }
 .ballots svg { width: 26px; height: 26px; }
 .rounds .end { padding-top: 8px; border-top: 1px solid #ffffff1f; line-height: 1.35; }

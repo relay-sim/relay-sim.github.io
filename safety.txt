@@ -38,8 +38,11 @@ def validate_prompt(prompt: str, domain: str) -> str:
     if any(unicodedata.category(c) == "Cf" or (unicodedata.category(c) == "Cc" and c not in "\n\r\t") for c in value):
         raise ValueError("Scenario prompt contains unsupported control characters.")
     for pattern, message in _COMPILED:
-        if pattern.search(value):
-            raise ValueError(message + ".")
+        found = pattern.search(value)
+        if found:
+            # Name the word so people can reword it, but never repeat a possible secret or personal detail.
+            private = message.startswith(("Secrets", "Personal", "URLs"))
+            raise ValueError(message + ("." if private else f". Try rewording “{found[0]}”."))
     return value
 
 

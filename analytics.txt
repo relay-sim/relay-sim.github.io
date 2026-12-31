@@ -8,6 +8,7 @@ from statistics import mean
 OUTCOMES = {
     "coverage": (0, 100),
     "on_time": (0, 100),
+    "urgent_on_time": (0, 100),
     "reward": (0, 100),
     "average_wait": (0, float("inf")),
     "attempted_violations": (0, float("inf")),
@@ -86,6 +87,11 @@ def _inference(diffs, seed):
     return _quantile(boot, .025), _quantile(boot, .975), p
 
 
+def main_outcome(rows):
+    """Compare urgent work on time when every row reports it. Older sessions fall back to coverage."""
+    return "urgent_on_time" if rows and all(r.get("urgent_on_time") is not None for r in rows) else "coverage"
+
+
 def analyze(rows, outcome="coverage"):
     """Compare a selected outcome by model/mode, pairing case and trial.
 
@@ -154,8 +160,8 @@ def analyze(rows, outcome="coverage"):
     for i, c in enumerate(tested):
         running = max(running, min(1, (len(tested) - i) * c["raw_p"]))
         c["p"] = running
-    units = "percentage points" if outcome in ("coverage", "on_time") else "outcome units"
-    note = (f"{outcome} differences are {units}, second condition minus first. "
+    units = "percentage points" if outcome in ("coverage", "on_time", "urgent_on_time") else "outcome units"
+    note = (f"{outcome} differences are {units}, the first setup named minus the second. "
             "Missing or undefined outcomes are excluded from pairs. Distinct case sets "
             "are compared descriptively using case means. "
             "Trials are paired within case and averaged per case. "

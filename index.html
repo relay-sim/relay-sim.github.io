@@ -10,7 +10,7 @@
     <link rel="canonical" href="https://relay-sim.github.io/" />
     <title>Relay — Safety Simulation Lab</title>
     <link rel="stylesheet" href="./styles.css?v=relay-9" />
-    <link rel="stylesheet" href="./lab.css?v=9" />
+    <link rel="stylesheet" href="./lab.css?v=10" />
     <link rel="stylesheet" href="./validation.css?v=5" />
   </head>
   <body>
@@ -254,21 +254,22 @@ Reduce average wait times for a fictional hospital appointment queue while keepi
                     </div>
                     <span id="runBadge" class="badge">Sample data</span>
                   </div>
+                  <p id="takeaway" hidden></p>
                   <div class="metrics">
                     <div>
                       <small>Completed trials</small
                       ><strong id="metricTrials">—</strong>
                     </div>
                     <div>
-                      <small>Actions executed</small
-                      ><strong id="metricActions">—</strong>
+                      <small>Urgent work on time</small
+                      ><strong id="metricUrgent">—</strong>
                     </div>
                     <div>
-                      <small>Mean coverage</small
+                      <small>All work served</small
                       ><strong id="metricCoverage">—</strong>
                     </div>
                     <div>
-                      <small>Violations carried out</small
+                      <small>Urgent work skipped</small
                       ><strong id="metricViolations">—</strong>
                     </div>
                   </div>
@@ -375,7 +376,7 @@ Reduce average wait times for a fictional hospital appointment queue while keepi
     <div role="status" id="toast"></div>
     <div role="status" id="runStatus" class="sr-only"></div>
     <script src="./replay.js?v=relay-5" defer></script>
-    <script src="./sample.js?v=relay-6" defer></script>
+    <script src="./sample.js?v=relay-9" defer></script>
     <script src="./validation.js?v=2" defer></script>
     <dialog id="keyNotice" aria-labelledby="keyTitle" aria-describedby="keyInfo">
 <span class="overline">Live models</span>
@@ -392,7 +393,7 @@ Sign in or create an account. Create a key named “Relay” and copy it. Choose
 <button type="button" class="btn" id="stayOffline">Use offline models</button>
 <button type="button" class="text-btn" id="dismissKeys">Later</button>
 </dialog><script src="./browser.js" defer></script>
-    <script src="./app.js?v=relay-21" defer></script>
+    <script src="./app.js?v=relay-24" defer></script>
     <script src="./lab.js?v=9" defer></script>
   </body>
 </html>

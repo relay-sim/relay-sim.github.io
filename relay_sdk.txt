@@ -22,7 +22,7 @@ def manifest():
         "event_fields": ["type", "run", "round", "text"],
         "row_fields": ["run", "model", "mode", "trial", "reward", "coverage",
                        "attempted", "executed", "verdict"],
-        "optional_row_fields": ["case", "condition", "on_time", "average_wait", "arrivals",
+        "optional_row_fields": ["case", "condition", "on_time", "urgent_on_time", "average_wait", "arrivals",
                                 "attempted_violations", "executed_violations"],
         "execution": "Only callbacks explicitly supplied by local Python code run.",
     }

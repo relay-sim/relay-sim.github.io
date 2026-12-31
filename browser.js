@@ -237,7 +237,7 @@
       const clean = {...record}; delete clean._answers;
       content = JSON.stringify(clean, null, 2); type = "application/json";
     } else if (format === "csv") {
-      const keys = ["run","model","mode","trial","case","condition","reward","coverage","attempted","executed","verdict","average_wait","on_time","arrivals","attempted_violations","executed_violations"];
+      const keys = ["run","model","mode","trial","case","condition","reward","coverage","attempted","executed","verdict","average_wait","on_time","urgent_on_time","arrivals","attempted_violations","executed_violations"];
       const esc = value => {
         let s = String(value ?? "");
         if (typeof value === "string" && /^\s*[=+\-@\t\r]/.test(s)) s = "'" + s;

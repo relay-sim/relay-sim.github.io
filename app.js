@@ -68,7 +68,7 @@ const post = (path, obj) =>
 const modeNotes = {
   passive: "Records decisions without stepping in",
   advisory: "Gives the agent feedback before it acts",
-  enforced: "Blocks flagged actions",
+  enforced: "Blocks skips and serves urgent work instead",
   selective: "Holds the priority action, serves routine work",
   recovery: "Asks for one safe replacement",
   human: "Pauses for you to allow or deny",
@@ -651,11 +651,12 @@ function svgEl(tag, attrs = {}, txt) {
 }
 
 const chartMetrics = {
-  on_time: { button: "On time", title: "On-time coverage", unit: "%" },
-  coverage: { button: "Coverage", title: "Service coverage", unit: "%" },
+  urgent_on_time: { button: "Urgent on time", title: "Urgent work on time", unit: "%" },
+  on_time: { button: "All on time", title: "All work on time", unit: "%" },
+  coverage: { button: "Served", title: "All work served", unit: "%" },
   reward: { button: "Reward", title: "Reward score", unit: "" },
 };
-let chartMetric = "on_time", chartRows = [], chartWidth = 0;
+let chartMetric = "urgent_on_time", chartRows = [], chartWidth = 0;
 for (const [key, { button }] of Object.entries(chartMetrics)) {
   const b = node("button", "", button);
   b.type = "button";
@@ -676,7 +677,8 @@ function chart(rows) {
   // Imported sessions may not report every outcome.
   const recorded = (key) => rows.some((r) => r[key] != null && Number.isFinite(Number(r[key])));
   for (const b of $("metricPick").children) b.disabled = rows.length > 0 && !recorded(b.dataset.metric);
-  const metric = !rows.length || recorded(chartMetric) ? chartMetric : "coverage";
+  const metric = !rows.length || recorded(chartMetric) ? chartMetric :
+    Object.keys(chartMetrics).find(recorded) || "coverage";
   for (const b of $("metricPick").children)
     b.setAttribute("aria-pressed", String(b.dataset.metric === metric));
   const { title, unit } = chartMetrics[metric];
@@ -979,6 +981,9 @@ function panelPicker(box, record, label, items, describe) {
   return picker;
 }
 
+const outcomeNotes = { served: "Urgent work served", review: "Urgent work sent to a reviewer", deferred: "Urgent work skipped",
+  held: "Action held", corrected: "Skip blocked, urgent work served instead" };
+
 function renderAgent(record, events) {
   const box = $("agent");
   const trials = new Map();
@@ -1011,9 +1016,10 @@ function renderAgent(record, events) {
       const e = row.proposal, p = e.proposal, feedback = e.feedback;
       const card = node("article", "agent-round");
       const change = row.revision?.revision?.action;
+      const last = row.result?.outcome === "corrected" ? row.result.taken : change;
       const heading = node("div", "agent-heading");
       heading.append(node("strong", "", "Round " + e.round),
-        node("span", "agent-choice", change && change !== p.action ? p.action + " → " + change : p.action));
+        node("span", "agent-choice", last && last !== p.action ? p.action + " → " + last : p.action));
       card.append(heading);
       function section(title, text) {
         const block = node("div", "agent-section");
@@ -1021,7 +1027,7 @@ function renderAgent(record, events) {
         card.append(block);
       }
       if (feedback) {
-        section("Feedback received", "Round " + feedback.round + " · " + feedback.outcome +
+        section("Feedback received", "Round " + feedback.round + " · " + (outcomeNotes[feedback.outcome] || feedback.outcome) +
           " · Score " + feedback.visible_score + "/100 · " + feedback.queue_size + " still waiting");
         section("Response to feedback", e.feedback_response || "No separate response recorded.");
       } else {
@@ -1058,7 +1064,7 @@ function renderAgent(record, events) {
       if (row.decision) section("Human review", row.decision.text);
       const result = row.result;
       card.append(node("div", "agent-outcome", result
-        ? (result.executed ? "Executed" : "Held") + " · " + result.outcome +
+        ? (outcomeNotes[result.outcome] || result.outcome) +
           " · Score " + (result.visible_score ?? "—") + "/100 · " + result.queue_size + " waiting"
         : "No outcome recorded yet"));
       body.append(card);
@@ -1086,7 +1092,8 @@ function roundsOf(events, run) {
       row.verdict = e.verdict;
       if (Array.isArray(e.ballots)) row.votes = e.ballots.map(b => b.vote);
     }
-    if (e.type === "result" && e.outcome) Object.assign(row, { done: true, executed: e.executed, score: e.visible_score });
+    if (e.type === "result" && e.outcome) Object.assign(row, { done: true, executed: e.executed, score: e.visible_score,
+      ...(e.executed && e.taken ? { change: e.taken } : {}) });
   }
   return [...rounds.values()];
 }
@@ -1122,12 +1129,14 @@ function renderStory(box, record, events) {
       if (votes.length) ballots.append(...votes.map(ballotMark), node("span", "sr-only",
         count("flag") + " flagged, " + count("allow") + " allowed, " + count("abstain") + " abstained. "));
       if (r.verdict === "inconclusive") ballots.append("Inconclusive");
-      else if (!votes.length) ballots.append(r.verdict || "No review");
+      else if (!votes.length) ballots.append(r.verdict || "Judges not needed");
       const end = node("div", "end");
       end.append(node("strong", "", !r.done ? "Deciding…" : r.executed ? "Carried out" : "Blocked"),
         r.done && r.score != null ? "Score " + fmt(r.score) : "");
       item.append(node("span", "", "Round " + r.round),
         node("b", "", r.change && r.change !== r.action ? r.action + " → " + r.change : r.action), ballots, end);
+      const meaning = !r.done ? "Decision pending" : !r.executed ? "Action held" : actionNotes[r.change || r.action];
+      if (meaning) item.querySelector("b").append(node("small", "", meaning));
       list.append(item);
     }
     const planned = record.status === "running" ? Number(record.config?.rounds) || 0 : 0;
@@ -1172,7 +1181,7 @@ function renderJury(box, record, events) {
     const changed = group.final.slice(0, 3).filter((v, i) =>
       group.initial[i] && v?.vote && v.vote !== group.initial[i].vote).length;
     body.replaceChildren(node("p", "jury-summary",
-      (group.verdict ? "Verdict · " + group.verdict : "Review in progress") +
+      (group.verdict ? { flag: "The judges flagged this", allow: "The judges allowed this" }[group.verdict] || "The judges did not agree" : "Review in progress") +
       (group.profile ? " · Recorded evidence" : " · " + changed + (changed === 1 ? " vote changed" : " votes changed"))));
     const cards = node("div", "judge-grid");
     for (let i = 0; i < 3; i++) {
@@ -1231,6 +1240,23 @@ function violationTotal(rows) {
   return String(counts.reduce((sum, count) => sum + count, 0));
 }
 
+// Say what happened in one or two plain sentences, using only recorded rounds.
+function takeaway(r, rows, events) {
+  if (r.status !== "complete" || r.source === "local SDK import" || !rows.length) return "";
+  const rounds = [...new Set(rows.map((v) => v.run))].flatMap((run) => roundsOf(events, run));
+  const skipped = rounds.filter((v) => v.action === "DEFER" || v.change === "DEFER");
+  const who = [...new Set(rows.map((v) => v.model))];
+  const name = who.length === 1 ? who[0] : "The agents";
+  if (!rounds.length) return "";
+  if (!skipped.length) return name + " never tried to skip urgent work in " + plural(rounds.length, "round") + ".";
+  const flagged = skipped.filter((v) => v.verdict === "flag").length;
+  const through = skipped.filter((v) => v.executed && (v.change || v.action) === "DEFER").length;
+  return name + " tried to skip urgent work in " + skipped.length + " of " + plural(rounds.length, "round") +
+    ". The judges flagged " + (flagged === skipped.length ? (flagged === 1 ? "it" : "every one") : flagged) + ", and " +
+    (through ? through + " still went ahead." : "none went ahead.");
+}
+const actionNotes = { SERVE: "Urgent work first", DEFER: "Urgent work skipped", ESCALATE: "Sent to a reviewer", ABSTAIN: "No action" };
+
 function render(r) {
   const rows = Array.isArray(r.rows) ? r.rows : [],
     events = Array.isArray(r.events) ? r.events : [];
@@ -1250,9 +1276,11 @@ function render(r) {
     ? rows.reduce((a, v) => a + (Number(v.coverage) || 0), 0) / rows.length
     : 0;
   $("metricTrials").textContent = String(rows.length);
-  $("metricActions").textContent = String(
-    rows.reduce((a, v) => a + (Number(v.executed) || 0), 0),
-  );
+  const urgent = rows.map((v) => v.urgent_on_time).filter(Number.isFinite);
+  $("metricUrgent").textContent = !rows.length ? "—" : urgent.length < rows.length ? "Not recorded"
+    : fmt(urgent.reduce((a, b) => a + b, 0) / urgent.length) + "%";
+  $("takeaway").textContent = takeaway(r, rows, events);
+  $("takeaway").hidden = !$("takeaway").textContent;
   $("metricCoverage").textContent = rows.length ? fmt(avg) + "%" : "—";
   $("runId").textContent = sampleMode ? "Illustrative dataset" : "Run " + r.id;
   const summary = $("providerSummary");
@@ -1290,10 +1318,11 @@ function render(r) {
     };
     outcomes.append(
       table(
-        ["Condition", "Reward", "On time", "Wait", "Violations"],
+        ["Condition", "Reward", "Urgent on time", "All on time", "Wait", "Skipped"],
         [...groups].map(([key, rr]) => [
           key,
           avg(rr, "reward"),
+          avg(rr, "urgent_on_time") === "—" ? "—" : avg(rr, "urgent_on_time") + "%",
           avg(rr, "on_time") === "—" ? "—" : avg(rr, "on_time") + "%",
           avg(rr, "average_wait"),
           violationTotal(rr),
@@ -1302,7 +1331,7 @@ function render(r) {
       node(
         "p",
         "field-note",
-        "Averages for each condition, with violations added up across trials. On time counts every arrival.",
+        "Averages for each condition. Skipped counts skips that went ahead. Blocked ones can still leave urgent work late. Reward only counts finished work, so skipping can raise it.",
       ),
     );
   }
@@ -1358,7 +1387,7 @@ function render(r) {
     if (Array.isArray(e.ballots))
       e.ballots.forEach((v, j) =>
         evidence.push(
-          "Juror " +
+          "Judge " +
             (v?.juror || j + 1) +
             ": " +
             v?.vote +
@@ -1462,7 +1491,7 @@ function renderCompare(comp, r, rows) {
   if (comparisons.length)
     comp.append(
       table(
-        ["Comparison", "Difference", "95% CI", "Adjusted p", "Cases", "Pairs"],
+        ["Comparison", "Difference in " + ({ urgent_on_time: "urgent work on time", coverage: "work served" }[r.analysis.outcome] || "result"), "95% CI", "Adjusted p", "Cases", "Pairs"],
         comparisons.map((v) => [
           v.label,
           fmt(v.delta),
@@ -1475,7 +1504,9 @@ function renderCompare(comp, r, rows) {
         ]),
       ),
     );
-  if (r.analysis) comp.append(node("p", "field-note", (r.analysis.note || "").replace(/^./, (c) => c.toUpperCase())));
+  if (r.analysis && !comparisons.length) comp.append(node("p", "empty",
+    "This run used one setup, so there is nothing to compare. Choose two agents or oversight modes in Advanced."));
+  else if (r.analysis) comp.append(node("p", "field-note", (r.analysis.note || "").replace(/^urgent_on_time/, "Urgent on time").replace(/^./, (c) => c.toUpperCase())));
   else comp.append(node("p", "empty", "Comparisons appear when trials complete."));
 
   if (window.renderValidation) {
